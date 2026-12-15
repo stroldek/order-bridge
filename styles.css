@@ -300,3 +300,8 @@ body.light .popup-app .order-kind.new{color:#286a3b;background:#dcefe0}
 .popup-app .export-notice{font-size:10px;color:var(--muted);line-height:1.4;min-height:0;margin:-4px 0 7px}
 .popup-app .heading-actions .subtle{white-space:nowrap}
 .popup-app #exportExcelBtn:disabled{opacity:.45;cursor:not-allowed}
+
+/* v0.3.4: full history export progress. */
+.popup-app #exportAllBtn{border-color:var(--accent,#83a78b);font-weight:750}
+.popup-app #exportAllBtn:disabled{opacity:.55;cursor:progress}
+.popup-app .heading-actions{gap:7px}
