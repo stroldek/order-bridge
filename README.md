@@ -1,9 +1,9 @@
 # Order Bridge
 
-Stage 2 — GOST source connector + Excel export (v0.3.4)
+Stage 2 — GOST source connector + Excel export (v0.3.5)
 
 ## What changed
-- Adds “Вигрузити всі”: performs a fresh scan of every GOST order-list page (up to 2,000 pages), stores the complete order list, fetches missing order details one by one, shows progress, and automatically downloads the formatted three-sheet Excel workbook when finished. If GOST reports more than 2,000 pages, the result is explicitly marked partial.
+- Adds “Вигрузити всі”: performs a fresh scan of every GOST order-list page (up to 2,000 pages), stores the complete order list, fetches missing order details one by one, shows progress without repeatedly refreshing the full dashboard, and automatically downloads the formatted three-sheet Excel workbook when finished. If GOST reports more than 2,000 pages, the result is explicitly marked partial.
 - Increases the local order-summary capacity to 20,000 orders and requests Chrome's unlimited storage quota so larger history exports are less likely to hit the local storage limit.
 - Existing “Експорт Excel” remains a quick export of the orders already stored locally.
 - The Excel export opens on a human-readable “Картки замовлень” sheet. Every order has a visual block with status, payment/delivery metadata, all available product lines, unit prices, discounted prices, line totals, overall amount, discount, delivery, prepayment, paid amount, balance, and sub-orders.
@@ -33,7 +33,7 @@ Stage 2 — GOST source connector + Excel export (v0.3.4)
 - Performs a full list refresh periodically to reconcile payment/status updates.
 - Calculates today's `total_price` against the fixed `Europe/Kyiv` calendar date and de-duplicates orders by ID to avoid double-counting overlapping pages.
 
-## Automated build\n\nEvery push to main validates the manifest and JavaScript, runs the normalizer tests, and uploads an installable ZIP artifact named order-bridge-v0.3.4 to the GitHub Actions run (30-day retention).\n\n## Install
+## Automated build\n\nEvery push to main validates the manifest and JavaScript, runs the normalizer tests, and uploads an installable ZIP artifact named order-bridge-v0.3.5 to the GitHub Actions run (30-day retention).\n\n## Install
 1. Download the repository ZIP from GitHub and extract it.
 2. Open chrome://extensions.
 3. Enable Developer mode.
