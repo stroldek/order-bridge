@@ -10,6 +10,7 @@
   let buildId = window.__NEXT_DATA__?.buildId || null;
   let locale = document.documentElement.lang || "uk";
   let polling = false;
+  let exportingAll = false;
   const detailRequests = new Map();
 
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -238,7 +239,7 @@
   }
 
   async function scanOrders({ knownIds = [], pendingIds = [], fullScan = false, baseline = false } = {}) {
-    if (polling) {
+    if (polling || exportingAll) {
       emit("BRIDGE_ERROR", { message: "Попередня перевірка ще виконується." });
       return;
     }
@@ -314,6 +315,127 @@
     }
   }
 
+
+  async function exportAllOrders({ detailedIds = [] } = {}) {
+    if (exportingAll || polling) {
+      emit("EXPORT_ALL_FAILED", { message: "Інша перевірка GOST ще виконується. Спробуйте трохи пізніше." });
+      return;
+    }
+    exportingAll = true;
+    try {
+      setBuildIdFromWindow();
+      if (!bearerAuthorization) {
+        const error = new Error("Не знайдено авторизовану сесію GOST. Оновіть сторінку «Замовлення».");
+        error.authMissing = true;
+        throw error;
+      }
+
+      const MAX_EXPORT_PAGES = 2000;
+      const uniqueRows = new Map();
+      let page = 1;
+      let lastPage = 1;
+      let reportedTotal = 0;
+      do {
+        const payload = await fetchOrdersPage(page);
+        const pageRows = summarizeRows(payload);
+        for (const row of pageRows) uniqueRows.set(row.id, row);
+        lastPage = Math.max(1, Number(payload?.meta?.last_page || 1));
+        reportedTotal = Number(
+          payload?.meta?.orders_total ?? payload?.meta?.total ?? reportedTotal
+        ) || reportedTotal;
+        emit("EXPORT_ALL_PROGRESS", {
+          phase: "list",
+          page,
+          lastPage: Math.min(lastPage, MAX_EXPORT_PAGES),
+          loaded: uniqueRows.size,
+          totalOrders: reportedTotal || uniqueRows.size
+        });
+        page += 1;
+      } while (page <= lastPage && page <= MAX_EXPORT_PAGES);
+
+      const rows = [...uniqueRows.values()];
+      const chunks = Math.ceil(rows.length / 100);
+      for (let index = 0; index < chunks; index += 1) {
+        const chunk = rows.slice(index * 100, (index + 1) * 100);
+        emit("EXPORT_ALL_ROWS", {
+          rows: chunk,
+          chunkIndex: index + 1,
+          chunks,
+          loadedOrders: Math.min((index + 1) * 100, rows.length),
+          totalOrders: rows.length
+        });
+      }
+
+      const alreadyDetailed = new Set((detailedIds || []).map(String));
+      const missingDetails = rows
+        .map(row => row.id)
+        .filter(id => id && !alreadyDetailed.has(String(id)));
+      let detailsLoaded = 0;
+      let detailFailures = 0;
+
+      emit("EXPORT_ALL_PROGRESS", {
+        phase: "details",
+        current: 0,
+        total: missingDetails.length,
+        detailsTotal: missingDetails.length,
+        detailFailures: 0,
+        totalOrders: rows.length
+      });
+
+      for (let index = 0; index < missingDetails.length; index += 1) {
+        const id = missingDetails[index];
+        try {
+          const order = await fetchOrderDetailOnce(id);
+          emit("ORDER_DETAIL", { order });
+          detailsLoaded += 1;
+        } catch (error) {
+          detailFailures += 1;
+          emit("ORDER_DETAIL_FAILED", {
+            id,
+            message: String(error?.message || error),
+            auth: Boolean(error?.auth || error?.authMissing)
+          });
+          if (error?.auth || error?.authMissing) {
+            emit("EXPORT_ALL_FAILED", {
+              message: "Сесія GOST перестала дозволяти читання деталей. Повторно увійдіть у кабінет і запустіть вигрузку ще раз."
+            });
+            return;
+          }
+        }
+
+        if ((index + 1) % 5 === 0 || index === missingDetails.length - 1) {
+          emit("EXPORT_ALL_PROGRESS", {
+            phase: "details",
+            current: index + 1,
+            total: missingDetails.length,
+            detailsLoaded,
+            detailFailures,
+            totalOrders: rows.length
+          });
+        }
+        if (index < missingDetails.length - 1) await delay(140);
+      }
+
+      emit("EXPORT_ALL_COMPLETE", {
+        totalOrders: rows.length,
+        reportedTotal,
+        pagesScanned: Math.min(lastPage, MAX_EXPORT_PAGES),
+        totalPages: lastPage,
+        truncated: lastPage > MAX_EXPORT_PAGES,
+        detailsRequested: missingDetails.length,
+        detailsLoaded,
+        detailFailures
+      });
+    } catch (error) {
+      emit("EXPORT_ALL_FAILED", {
+        message: String(error?.message || error),
+        auth: Boolean(error?.auth || error?.authMissing)
+      });
+    } finally {
+      exportingAll = false;
+    }
+  }
+
   window.addEventListener("message", event => {
     if (event.source !== window || event.data?.channel !== CHANNEL ||
         event.data?.direction !== "EXTENSION_TO_PAGE") return;
@@ -333,6 +455,8 @@
       void scanOrders({ baseline: true });
     } else if (type === "POLL_NOW") {
       void scanOrders(payload);
+    } else if (type === "EXPORT_ALL") {
+      void exportAllOrders(payload);
     } else if (type === "FETCH_DETAILS") {
       (async () => {
         const ids = [...new Set((payload.ids || []).map(String).filter(Boolean))].slice(0, 30);
