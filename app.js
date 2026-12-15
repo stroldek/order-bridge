@@ -4,6 +4,8 @@
   const $ = selector => document.querySelector(selector);
   const $$ = selector => [...document.querySelectorAll(selector)];
   let snapshot = null;
+  let autoDownloadPending = false;
+  let handledExportFinishedAt = null;
 
   function formatMoney(value) {
     return new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 2, minimumFractionDigits: 2 }).format(Number(value) || 0) + " ₴";
@@ -185,6 +187,35 @@
     $("#pollInterval").value = String(config.pollIntervalSeconds || 120);
     renderOrders(summaries, data?.auditOrders || []);
     $("#exportExcelBtn").disabled = summaries.length === 0;
+    const exportProgress = state.exportProgress || {};
+    const exportRunning = exportProgress.status === "running";
+    $("#exportAllBtn").disabled = exportRunning || state.connectionState !== "connected";
+    $("#exportAllBtn").textContent = exportRunning ? "Вигрузка…" : "Вигрузити всі";
+    if (exportRunning) {
+      $("#exportNotice").textContent = exportProgress.message || "Завантажуємо повну історію GOST…";
+    } else if (exportProgress.status === "error") {
+      $("#exportNotice").textContent = exportProgress.message || "Вигрузку перервано.";
+    } else if (exportProgress.status === "partial") {
+      $("#exportNotice").textContent = exportProgress.message || "Вигрузку завершено частково.";
+    }
+    if (autoDownloadPending && ["complete", "partial"].includes(exportProgress.status) &&
+        exportProgress.finishedAt && exportProgress.finishedAt !== handledExportFinishedAt) {
+      autoDownloadPending = false;
+      handledExportFinishedAt = exportProgress.finishedAt;
+      try {
+        const stats = window.OrderBridgeExcelExport.download(data);
+        $("#exportNotice").textContent =
+          (exportProgress.status === "partial" ? "Вивантажено частину історії: " : "Повний експорт готовий: ") +
+          stats.orders + " замовлень · " + stats.products + " товарних позицій · деталізація є у " +
+          stats.detailedOrders + " замовленнях.";
+        if (exportProgress.detailFailures) {
+          $("#exportNotice").textContent += " Не вдалося отримати деталі для " +
+            exportProgress.detailFailures + " замовлень.";
+        }
+      } catch (error) {
+        $("#exportNotice").textContent = "Не вдалося сформувати Excel: " + String(error?.message || error);
+      }
+    }
     renderActivity(data?.activity || []);
   }
 
@@ -224,6 +255,31 @@
   $("#disconnectBtn").addEventListener("click", async () => {
     await sendAction("OB_DISCONNECT_GOST");
     await refresh();
+  });
+  $("#exportAllBtn").addEventListener("click", async () => {
+    if (!isExtension) {
+      $("#exportNotice").textContent = "Повна вигрузка доступна у встановленому розширенні Chrome.";
+      return;
+    }
+    autoDownloadPending = true;
+    $("#exportAllBtn").disabled = true;
+    $("#exportAllBtn").textContent = "Запуск…";
+    $("#exportNotice").textContent = "Підключаємося до GOST та зчитуємо повну історію…";
+    try {
+      const result = await sendAction("OB_EXPORT_ALL");
+      if (!result?.ok) {
+        autoDownloadPending = false;
+        $("#exportNotice").textContent = result?.message || "Не вдалося запустити повну вигрузку.";
+        await refresh();
+      } else {
+        $("#exportNotice").textContent = result.message || "Повну вигрузку запущено.";
+        await refresh();
+      }
+    } catch (error) {
+      autoDownloadPending = false;
+      $("#exportNotice").textContent = "Помилка запуску: " + String(error?.message || error);
+      await refresh();
+    }
   });
   $("#exportExcelBtn").addEventListener("click", async () => {
     if (!isExtension || !window.OrderBridgeExcelExport) {
