@@ -200,8 +200,83 @@ async function mergeListRows(rows) {
   }
   const merged = [...map.values()]
     .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
-    .slice(0, 5000);
+    .slice(0, 20000);
   await chrome.storage.local.set({ [KEYS.summaries]: merged });
+}
+
+
+async function mergeHistoricalRows(rows) {
+  if (!Array.isArray(rows) || !rows.length) return;
+  const { summaries, knownIds } = await readAll();
+  const known = new Set(knownIds.map(String));
+  const map = new Map(summaries.map(item => [String(item.id), item]));
+  for (const row of rows) {
+    if (!row?.id) continue;
+    const clean = OrderBridgeNormalizer.listSummary(row);
+    const previous = map.get(clean.id) || {};
+    known.add(clean.id);
+    map.set(clean.id, {
+      ...previous,
+      ...clean,
+      isNew: typeof previous.isNew === "boolean" ? previous.isNew : false
+    });
+  }
+  const merged = [...map.values()]
+    .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+    .slice(0, 20000);
+  await chrome.storage.local.set({
+    [KEYS.knownIds]: [...known],
+    [KEYS.summaries]: merged
+  });
+}
+
+async function startExportAll() {
+  const { state, summaries, auditOrders } = await readAll();
+  if (state.exportProgress?.status === "running") {
+    return { ok: false, message: "Повна вигрузка вже виконується." };
+  }
+  if (state.connectionState !== "connected" || !state.baselineCompleted) {
+    return { ok: false, message: "Спочатку підключіть GOST та завершіть початкову синхронізацію." };
+  }
+  const tab = await getGostTab();
+  if (!tab) return { ok: false, message: "Не знайдено вкладку GOST. Відкрийте кабінет та оновіть сторінку." };
+
+  const detailedIds = [...new Set([...summaries, ...auditOrders]
+    .filter(order => order?.id && order.detailsParsedAt)
+    .map(order => String(order.id)))];
+  const startedAt = new Date().toISOString();
+  await patchState({
+    monitorTabId: tab.id,
+    exportProgress: {
+      status: "running",
+      phase: "list",
+      page: 0,
+      lastPage: 0,
+      loaded: 0,
+      totalOrders: 0,
+      detailsCurrent: 0,
+      detailsTotal: 0,
+      detailFailures: 0,
+      startedAt,
+      finishedAt: null,
+      message: "Підготовка повної історії GOST…"
+    }
+  });
+  await logActivity("Повну вигрузку запущено", "Зчитуємо всі сторінки історії замовлень та перевіряємо деталізацію.");
+  const delivered = await sendPageCommand(tab.id, "EXPORT_ALL", { detailedIds });
+  if (!delivered) {
+    await patchState({
+      exportProgress: {
+        status: "error",
+        phase: "error",
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        message: "Не вдалося зв'язатися зі сторінкою GOST. Оновіть вкладку."
+      }
+    });
+    return { ok: false, message: "Не вдалося зв'язатися зі сторінкою GOST. Оновіть вкладку." };
+  }
+  return { ok: true, message: "Повну вигрузку запущено. Прогрес буде показано біля кнопки." };
 }
 
 async function addPendingIds(ids, allowKnown = false) {
@@ -272,7 +347,7 @@ async function handleOrderDetail(order) {
   map.set(summary.id, { ...(map.get(summary.id) || {}), ...summary });
   const nextSummaries = [...map.values()]
     .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
-    .slice(0, 5000);
+    .slice(0, 20000);
 
   const auditMap = new Map(auditOrders.map(item => [String(item.id), item]));
   auditMap.set(summary.id, summary);
@@ -402,6 +477,78 @@ async function handlePageEvent(eventType, payload, tabId) {
 
   if (eventType === "BASELINE_COMPLETE") {
     await handleBaseline(payload, tabId);
+    return;
+  }
+
+
+  if (eventType === "EXPORT_ALL_ROWS") {
+    await mergeHistoricalRows(payload.rows || []);
+    const current = await readAll();
+    await patchState({
+      exportProgress: {
+        ...(current.state.exportProgress || {}),
+        phase: "list",
+        page: payload.chunkIndex ?? 0,
+        lastPage: payload.chunks ?? 0,
+        loaded: payload.loadedOrders ?? 0,
+        totalOrders: payload.totalOrders ?? 0,
+        message: "Зчитано замовлень: " + Number(payload.loadedOrders || 0).toLocaleString("uk-UA")
+      }
+    });
+    return;
+  }
+
+  if (eventType === "EXPORT_ALL_PROGRESS") {
+    const current = await readAll();
+    await patchState({
+      exportProgress: {
+        ...(current.state.exportProgress || {}),
+        ...payload,
+        status: "running",
+        message: payload.phase === "details"
+          ? "Деталізація замовлень: " + Number(payload.current || 0).toLocaleString("uk-UA") +
+            " / " + Number(payload.total || 0).toLocaleString("uk-UA")
+          : "Сторінки GOST: " + Number(payload.page || 0) + " / " + Number(payload.lastPage || 0)
+      }
+    });
+    return;
+  }
+
+  if (eventType === "EXPORT_ALL_COMPLETE") {
+    const finishedAt = new Date().toISOString();
+    await patchState({
+      exportProgress: {
+        ...(state.exportProgress || {}),
+        ...payload,
+        status: payload.truncated ? "partial" : "complete",
+        phase: "complete",
+        finishedAt,
+        message: payload.truncated
+          ? "Досягнуто ліміт сторінок. Вивантажено частину історії."
+          : "Повну історію завантажено. Формуємо Excel…"
+      }
+    });
+    await logActivity(
+      payload.truncated ? "Вигрузку завершено частково" : "Повну вигрузку завершено",
+      Number(payload.totalOrders || 0).toLocaleString("uk-UA") + " замовлень · " +
+        Number(payload.detailsLoaded || 0).toLocaleString("uk-UA") + " деталей · " +
+        Number(payload.detailFailures || 0).toLocaleString("uk-UA") + " помилок деталізації.",
+      payload.truncated || payload.detailFailures ? "warning" : "success"
+    );
+    return;
+  }
+
+  if (eventType === "EXPORT_ALL_FAILED") {
+    await patchState({
+      exportProgress: {
+        ...(state.exportProgress || {}),
+        status: "error",
+        phase: "error",
+        finishedAt: new Date().toISOString(),
+        message: payload.message || "Не вдалося виконати повну вигрузку."
+      }
+    });
+    await logActivity("Повну вигрузку перервано", payload.message || "Невідома помилка.", "warning");
     return;
   }
 
@@ -539,6 +686,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message?.type === "OB_DISCONNECT_GOST") {
     void disconnectGost().then(sendResponse).catch(error => sendResponse({ ok: false, message: String(error) }));
+    return true;
+  }
+  if (message?.type === "OB_EXPORT_ALL") {
+    void startExportAll().then(sendResponse).catch(error => sendResponse({
+      ok: false, message: String(error?.message || error)
+    }));
     return true;
   }
   if (message?.type === "OB_CHECK_NOW") {
