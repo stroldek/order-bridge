@@ -1,12 +1,15 @@
 # Order Bridge
 
-Stage 2 — GOST source connector + Excel export (v0.3.3)
+Stage 2 — GOST source connector + Excel export (v0.3.4)
 
 ## What changed
+- Adds “Вигрузити всі”: performs a fresh scan of every GOST order-list page (up to 2,000 pages), stores the complete order list, fetches missing order details one by one, shows progress, and automatically downloads the formatted three-sheet Excel workbook when finished. If GOST reports more than 2,000 pages, the result is explicitly marked partial.
+- Increases the local order-summary capacity to 20,000 orders and requests Chrome's unlimited storage quota so larger history exports are less likely to hit the local storage limit.
+- Existing “Експорт Excel” remains a quick export of the orders already stored locally.
 - The Excel export opens on a human-readable “Картки замовлень” sheet. Every order has a visual block with status, payment/delivery metadata, all available product lines, unit prices, discounted prices, line totals, overall amount, discount, delivery, prepayment, paid amount, balance, and sub-orders.
 - The workbook also contains a filterable “Реєстр” and normalized “Товарні позиції” sheet for future integrations. Orders whose product details are not loaded are visibly marked.
 - The workbook is created locally. Buyer contact details, delivery addresses, and comments are not included.
-- Adds a local Excel export (.xlsx) with a human-readable order-card sheet, a filterable order register, and normalized product-line data. Exports all locally stored orders, not only the eight shown in the dashboard. The workbook marks new vs. historical orders and shows whether details have been loaded.
+- Adds a local Excel export (.xlsx) with a human-readable order-card sheet, a filterable order register, and normalized product-line data. Exports all locally stored orders, not only the eight shown in the dashboard; use “Вигрузити всі” to refresh and fetch the entire GOST history first. The workbook marks new vs. historical orders and shows whether details have been loaded.
 - The workbook is generated in the browser; no order data is uploaded to a third-party service during export. Customer contact details and delivery addresses are not included.
 - Persistent floating panel anchored bottom-right on GOST. It stays open when focus moves elsewhere and returns after reload; collapse it explicitly with the minus control.
 - Injected only on `https://gost.ua/*`; never shown on other sites. Toolbar icon toggles it on GOST.
@@ -16,7 +19,7 @@ Stage 2 — GOST source connector + Excel export (v0.3.3)
 - Keeps the supplied transparent logo transparent in the popup; no theme-colored or black rectangular backing is drawn behind it.
 
 - Uses the supplied Order Bridge logo in the popup header; the brand wordmark is no longer recreated with text.
-- Removes fixed-source and historical-order mode controls from settings. The source remains GOST and the initial ID baseline always protects existing orders.
+- Removes fixed-source and historical-order mode controls from settings. The source remains GOST and the initial ID baseline always protects existing orders. The full-history export refreshes all pages and does not classify previously unseen historical orders as new.
 - The operations log and latest-orders list have independent collapsible panels.
 - Light theme uses a muted green-gray surface palette with stronger card and control separation.
 - The extension UI is now a real Chrome toolbar popup (popup.html), not a tab opened by the extension.
@@ -30,7 +33,7 @@ Stage 2 — GOST source connector + Excel export (v0.3.3)
 - Performs a full list refresh periodically to reconcile payment/status updates.
 - Calculates today's `total_price` against the fixed `Europe/Kyiv` calendar date and de-duplicates orders by ID to avoid double-counting overlapping pages.
 
-## Automated build\n\nEvery push to main validates the manifest and JavaScript, runs the normalizer tests, and uploads an installable ZIP artifact named order-bridge-v0.3.3 to the GitHub Actions run (30-day retention).\n\n## Install
+## Automated build\n\nEvery push to main validates the manifest and JavaScript, runs the normalizer tests, and uploads an installable ZIP artifact named order-bridge-v0.3.4 to the GitHub Actions run (30-day retention).\n\n## Install
 1. Download the repository ZIP from GitHub and extract it.
 2. Open chrome://extensions.
 3. Enable Developer mode.
@@ -41,7 +44,7 @@ Stage 2 — GOST source connector + Excel export (v0.3.3)
 
 ## Stage 2 limitations
 - The Excel export is a local file export. Automatic delivery to an external system is not connected yet.
-- The GOST tab must remain open for page-context authenticated requests. If the page is closed or the GOST session expires, the popup reports that state and polling pauses.
+- The GOST tab must remain open and signed in while a full-history export runs, because authenticated requests use the page context. If the page is closed or the GOST session expires, the popup reports that state and polling pauses.
 - Chrome alarms target a 120-second interval but may be delayed by browser scheduling.
 - Order details are fetched through the observed Next.js data route. If GOST changes that route/build structure, the bridge reports a parsing error rather than silently inventing data.
 - Initial historical orders are registered by ID and are not queued for transmission.
