@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Order Bridge",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Monitors GOST orders and prepares normalized order data for external integrations.",
   "minimum_chrome_version": "111",
   "permissions": [
     "storage",
     "alarms",
-    "tabs"
+    "tabs",
+    "unlimitedStorage"
   ],
   "host_permissions": [
     "https://gost.ua/*",
