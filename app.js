@@ -6,6 +6,7 @@
   let snapshot = null;
   let autoDownloadPending = false;
   let handledExportFinishedAt = null;
+  let storageRefreshTimer = null;
 
   function formatMoney(value) {
     return new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 2, minimumFractionDigits: 2 }).format(Number(value) || 0) + " ₴";
@@ -333,7 +334,12 @@
   void refresh();
   if (isExtension) {
     chrome.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName === "local" && Object.keys(changes).some(key => key.startsWith("ob_"))) void refresh();
+      if (areaName !== "local" || !Object.keys(changes).some(key => key.startsWith("ob_"))) return;
+      if (storageRefreshTimer !== null) window.clearTimeout(storageRefreshTimer);
+      storageRefreshTimer = window.setTimeout(() => {
+        storageRefreshTimer = null;
+        void refresh();
+      }, 450);
     });
     chrome.runtime.onMessage.addListener(message => {
       if (message?.type === "OB_REFRESH_UI") void refresh();
