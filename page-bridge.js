@@ -239,7 +239,8 @@
   }
 
   async function scanOrders({ knownIds = [], pendingIds = [], fullScan = false, baseline = false } = {}) {
-    if (polling || exportingAll) {
+    if (exportingAll) return;
+    if (polling) {
       emit("BRIDGE_ERROR", { message: "Попередня перевірка ще виконується." });
       return;
     }
@@ -343,25 +344,27 @@
         reportedTotal = Number(
           payload?.meta?.orders_total ?? payload?.meta?.total ?? reportedTotal
         ) || reportedTotal;
-        emit("EXPORT_ALL_PROGRESS", {
-          phase: "list",
-          page,
-          lastPage: Math.min(lastPage, MAX_EXPORT_PAGES),
-          loaded: uniqueRows.size,
-          totalOrders: reportedTotal || uniqueRows.size
-        });
+        if (page % 5 === 0 || page === lastPage || page === MAX_EXPORT_PAGES) {
+          emit("EXPORT_ALL_PROGRESS", {
+            phase: "list",
+            page,
+            lastPage: Math.min(lastPage, MAX_EXPORT_PAGES),
+            loaded: uniqueRows.size,
+            totalOrders: reportedTotal || uniqueRows.size
+          });
+        }
         page += 1;
       } while (page <= lastPage && page <= MAX_EXPORT_PAGES);
 
       const rows = [...uniqueRows.values()];
-      const chunks = Math.ceil(rows.length / 100);
+      const chunks = Math.ceil(rows.length / 200);
       for (let index = 0; index < chunks; index += 1) {
-        const chunk = rows.slice(index * 100, (index + 1) * 100);
+        const chunk = rows.slice(index * 200, (index + 1) * 200);
         emit("EXPORT_ALL_ROWS", {
           rows: chunk,
           chunkIndex: index + 1,
           chunks,
-          loadedOrders: Math.min((index + 1) * 100, rows.length),
+          loadedOrders: Math.min((index + 1) * 200, rows.length),
           totalOrders: rows.length
         });
       }
